@@ -1,0 +1,1120 @@
+/*******************************************************
+ * BOW Track 301 — Module 4 — Lesson 2
+ * DECISION ROOM SIMULATOR
+ *
+ * PART 1 / 8 — Core Contracts & State Engine
+ *
+ * Purpose:
+ * - Define global constants
+ * - Enforce sheet contract
+ * - Provide safe read/write access to CONFIG + STATE
+ *
+ * IMPORTANT:
+ * - No phase logic here
+ * - No model logic here
+ * - No student-facing writes here
+ *******************************************************/
+
+const TZ = "America/New_York";
+
+const SHEETS = {
+  START: "START_HERE",
+  VIEW: "SIM_VIEW",
+  CARD: "DECISION_CARD",
+  FINAL: "FINAL_RESULTS",
+  CLAIM: "CLAIM_CODE_TERMINAL",
+
+  CONFIG: "CONFIG",
+  STATE: "STATE",
+  PHASES: "PHASE_DB",
+  MODELS: "MODEL_DB",
+  SIGNALS: "SIGNALS_DB",
+  SHOCKS: "SHOCKS_DB",
+  OPTIONS: "OPTIONS_DB",
+  LOG: "SUBMISSIONS_LOG",
+};
+function sh_(name) {
+  const ss = SpreadsheetApp.getActive();
+  const sh = ss.getSheetByName(name);
+  if (!sh) {
+    throw new Error(`❌ Missing required sheet: ${name}`);
+  }
+  return sh;
+}
+function getConfig_() {
+  const sh = sh_(SHEETS.CONFIG);
+  const rows = sh.getRange("A2:B200").getValues();
+  const cfg = {};
+
+  rows.forEach(([key, val]) => {
+    if (key) cfg[String(key).trim()] = val;
+  });
+
+  return cfg;
+}
+function getState_() {
+  const sh = sh_(SHEETS.STATE);
+  const headers = sh.getRange("A1:Z1").getValues()[0];
+  const row = sh.getRange("A2:Z2").getValues()[0];
+
+  const state = {};
+  headers.forEach((h, i) => {
+    if (h) state[h] = row[i];
+  });
+
+  return state;
+}
+function setState_(patch) {
+  const sh = sh_(SHEETS.STATE);
+  const headers = sh.getRange("A1:Z1").getValues()[0];
+  const row = sh.getRange("A2:Z2").getValues()[0];
+
+  headers.forEach((h, i) => {
+    if (patch.hasOwnProperty(h)) {
+      row[i] = patch[h];
+    }
+  });
+
+  sh.getRange("A2:Z2").setValues([row]);
+}
+function appendLog_(entry) {
+  const sh = sh_(SHEETS.LOG);
+  const headers = sh.getRange("A1:Z1").getValues()[0];
+
+  const row = headers.map(h => entry[h] ?? "");
+  sh.appendRow(row);
+}
+/*******************************************************
+ * PART 2A — Workbook Contract
+ * - Required sheets
+ * - Required headers (minimum viable)
+ *******************************************************/
+
+const REQUIRED_SHEETS = [
+  SHEETS.START,
+  SHEETS.VIEW,
+  SHEETS.CARD,
+  SHEETS.FINAL,
+  SHEETS.CLAIM,
+  SHEETS.CONFIG,
+  SHEETS.STATE,
+  SHEETS.PHASES,
+  SHEETS.MODELS,
+  SHEETS.SIGNALS,
+  SHEETS.SHOCKS,
+  SHEETS.OPTIONS,
+  SHEETS.LOG,
+];
+
+// Minimum headers required for the sim to function.
+// (We keep this minimal so content can evolve safely.)
+const REQUIRED_HEADERS = {
+  [SHEETS.CONFIG]: ["Key", "Value"],
+  [SHEETS.STATE]: [
+    "StudentEmail",
+    "StudentName",
+    "CurrentPhase",
+    "PathLocked",
+    "ModelInControl",
+    "SensitivityIndex",
+    "RigidityRisk",
+    "ConfidenceTrapLevel",
+    "SIM_Complete",
+  ],
+  [SHEETS.PHASES]: [
+    "PhaseNum",
+    "PhaseTitle",
+    "SceneText",
+    "AllowedDecisionKey",
+    "AllowedSignalKey",
+    "LocksPath",
+    "NextPhaseNum",
+  ],
+  [SHEETS.LOG]: ["Timestamp", "PhaseNum", "DecisionChosen"],
+};
+function getHeaders_(sheetName) {
+  const sh = sh_(sheetName);
+  const headers = sh.getRange("A1:Z1").getValues()[0];
+  return headers.filter(Boolean);
+}
+
+function validateHeaders_(sheetName, required) {
+  const headers = getHeaders_(sheetName);
+  const missing = required.filter(h => !headers.includes(h));
+  if (missing.length) {
+    throw new Error(
+      `❌ Sheet "${sheetName}" missing required headers: ${missing.join(", ")}`
+    );
+  }
+}
+function validateWorkbook_() {
+  // Check sheets
+  REQUIRED_SHEETS.forEach(name => sh_(name));
+
+  // Check headers
+  Object.keys(REQUIRED_HEADERS).forEach(sheetName => {
+    validateHeaders_(sheetName, REQUIRED_HEADERS[sheetName]);
+  });
+
+  return true;
+}
+function onOpen() {
+  const ui = SpreadsheetApp.getUi();
+
+  ui.createMenu("BOW · M4L2")
+    .addItem("Initialize Sim", "initSim_")
+    .addSeparator()
+    .addItem("Submit Phase", "submitPhase_")
+    .addItem("Reveal Next Phase", "revealNext_")
+    .addSeparator()
+    .addItem("Finalize + Claim Code", "finalizeSim_")
+    .addSeparator()
+    .addItem("Validate Workbook", "validateWorkbook_")
+    .addToUi();
+}
+function initSim_() {
+  validateWorkbook_();
+
+  // We will populate STATE + render Phase 1 in Part 3
+  SpreadsheetApp.getUi().alert("Workbook validated. Ready to initialize sim.");
+}
+/*******************************************************
+ * PART 3A — Phase Definition Loader
+ *******************************************************/
+
+function getPhaseDef_(phaseNum) {
+  const sh = sh_(SHEETS.PHASES);
+  const rows = sh.getDataRange().getValues();
+  const headers = rows.shift();
+
+  const idx = headers.indexOf("PhaseNum");
+  if (idx === -1) {
+    throw new Error("❌ PHASE_DB missing 'PhaseNum' column");
+  }
+
+  const row = rows.find(r => String(r[idx]) === String(phaseNum));
+  if (!row) {
+    throw new Error(`❌ Phase ${phaseNum} not found in PHASE_DB`);
+  }
+
+  const phase = {};
+  headers.forEach((h, i) => {
+    if (h) phase[h] = row[i];
+  });
+
+  return phase;
+}
+/*******************************************************
+ * PART 3B — Render DECISION_CARD
+ *******************************************************/
+
+function renderDecisionCard_(phase) {
+  const sh = sh_(SHEETS.CARD);
+
+  // Clear prior content (below headers)
+  sh.getRange("A2:F20").clearContent();
+
+  sh.getRange("A2:F2").setValues([[
+    phase.PhaseNum,
+    phase.PhaseTitle,
+    phase.SceneText,
+    phase["What This Phase Tests"] || "",
+    phase.AllowedDecisionKey,
+    phase.LocksPath
+  ]]);
+}
+/*******************************************************
+ * PART 3C — Initialize Simulation
+ *******************************************************/
+
+function initSim_() {
+  validateWorkbook_();
+
+  const firstPhase = 1;
+  const phase = getPhaseDef_(firstPhase);
+
+  setState_({
+    CurrentPhase: firstPhase,
+    PathLocked: "",
+    ModelInControl: "",
+    SensitivityIndex: 0,
+    RigidityRisk: 0,
+    ConfidenceTrapLevel: 0,
+    SIM_Complete: false,
+  });
+
+  renderDecisionCard_(phase);
+renderViewForCurrentPhase_();
+
+  SpreadsheetApp.getUi().alert(
+    `Simulation initialized.\n\nCurrent Phase: ${phase.PhaseTitle}`
+  );
+}
+/*******************************************************
+ * PART 3D — Advance Phase
+ *******************************************************/
+
+function revealNext_() {
+  const state = getState_();
+renderViewForCurrentPhase_();
+
+  if (state.SIM_Complete) {
+    SpreadsheetApp.getUi().alert("Simulation already completed.");
+    return;/*******************************************************
+ * PART 4 / 8 — Model + Signal Rendering Engine
+ *
+ * Writes to SIM_VIEW row 2 only (header-driven mapping).
+ *
+ * Assumptions:
+ * - SIM_VIEW row 1 contains the headers exactly as in your .xlsx
+ * - Data is written into SIM_VIEW row 2
+ *
+ * Constraints satisfied:
+ * - Up to 3 signals per phase
+ * - No claim codes here (only at end)
+ * - Path reversible (no locking enforced here)
+ *******************************************************/
+
+const MAX_SIGNALS_PER_PHASE = 3;
+
+/** -----------------------------
+ * Header map helpers
+ * ------------------------------*/
+function colMap_(sheetName) {
+  const headers = sh_(sheetName).getRange("A1:Z1").getValues()[0];
+  const map = {};
+  headers.forEach((h, i) => {
+    if (h) map[String(h).trim()] = i + 1; // 1-indexed col number
+  });
+  return map;
+}
+
+function writeRow2_(sheetName, patch) {
+  const sh = sh_(sheetName);
+  const map = colMap_(sheetName);
+
+  Object.keys(patch).forEach(key => {
+    const col = map[key];
+    if (!col) return; // ignore unknown headers safely
+    sh.getRange(2, col).setValue(patch[key]);
+  });
+}
+
+function clearRow2Cells_(sheetName, headerNames) {
+  const sh = sh_(sheetName);
+  const map = colMap_(sheetName);
+  headerNames.forEach(h => {
+    const col = map[h];
+    if (col) sh.getRange(2, col).clearContent().clearDataValidations();
+  });
+}
+
+/** -----------------------------
+ * Table readers (DB sheets)
+ * ------------------------------*/
+function tableToObjects_(sheetName, maxCols = 40) {
+  const sh = sh_(sheetName);
+  const rng = sh.getRange(1, 1, sh.getLastRow(), Math.min(maxCols, sh.getLastColumn()));
+  const values = rng.getValues();
+  if (values.length < 2) return [];
+
+  const headers = values[0].map(h => String(h || "").trim());
+  const out = [];
+
+  for (let r = 1; r < values.length; r++) {
+    const row = values[r];
+    // skip empty rows
+    if (row.every(v => v === "" || v === null)) continue;
+
+    const obj = {};
+    headers.forEach((h, i) => {
+      if (!h) return;
+      obj[h] = row[i];
+    });
+    out.push(obj);
+  }
+  return out;
+}
+
+function indexBy_(arr, key) {
+  const m = {};
+  arr.forEach(o => {
+    const k = String(o[key] ?? "").trim();
+    if (k) m[k] = o;
+  });
+  return m;
+}
+
+/** -----------------------------
+ * OPTIONS_DB: OptionKey -> list of OptionValue
+ * ------------------------------*/
+function getOptionValues_(optionKey) {
+  const rows = tableToObjects_(SHEETS.OPTIONS);
+  const key = String(optionKey || "").trim();
+  const vals = rows
+    .filter(r => String(r.OptionKey || "").trim() === key)
+    .map(r => String(r.OptionValue || "").trim())
+    .filter(Boolean);
+
+  // Deduplicate, keep order
+  const seen = new Set();
+  const unique = [];
+  vals.forEach(v => {
+    if (seen.has(v)) return;
+    seen.add(v);
+    unique.push(v);
+  });
+
+  return unique;
+}
+
+function setDropdownValidation_(sheetName, headerName, allowedValues) {
+  const sh = sh_(sheetName);
+  const map = colMap_(sheetName);
+  const col = map[headerName];
+  if (!col) return;
+
+  const cell = sh.getRange(2, col);
+
+  if (!allowedValues || allowedValues.length === 0) {
+    cell.clearDataValidations();
+    return;
+  }
+
+  const rule = SpreadsheetApp.newDataValidation()
+    .requireValueInList(allowedValues, true)
+    .setAllowInvalid(false)
+    .build();
+
+  cell.setDataValidation(rule);
+}
+
+/** -----------------------------
+ * Scenario selection
+ * ------------------------------*/
+function getScenarioId_() {
+  const cfg = getConfig_();
+  // You can set CONFIG Key "DEFAULT_SCENARIO" = "BASE"
+  return String(cfg.DEFAULT_SCENARIO || "BASE").trim();
+}
+
+/** -----------------------------
+ * MODEL_DB loading
+ * ------------------------------*/
+function getModelsForScenario_(scenarioId) {
+  const rows = tableToObjects_(SHEETS.MODELS);
+  const sid = String(scenarioId).trim();
+
+  const pick = rows.filter(r => String(r.ScenarioID).trim() === sid);
+
+  // Expect ModelID A and B
+  const byId = {};
+  pick.forEach(r => {
+    const id = String(r.ModelID || "").trim().toUpperCase();
+    if (id) byId[id] = r;
+  });
+
+  if (!byId["A"] || !byId["B"]) {
+    throw new Error(
+      `❌ MODEL_DB must contain ModelID A and B for ScenarioID="${sid}".`
+    );
+  }
+
+  return { A: byId["A"], B: byId["B"] };
+}
+
+function formatProjection_(m) {
+  // Keep it “dashboard-like” and compact
+  const title = m.TitleProbDelta;
+  const flex = m.FlexibilityDelta;
+  const down = m.DownsideRiskDelta;
+
+  const t = (title === "" || title === null) ? "—" : `${title}`;
+  const f = (flex === "" || flex === null) ? "—" : `${flex}`;
+  const d = (down === "" || down === null) ? "—" : `${down}`;
+
+  return `TitleΔ: ${t} | FlexΔ: ${f} | DownΔ: ${d}`;
+}
+
+/** -----------------------------
+ * SIGNALS_DB loading + picking
+ * ------------------------------*/
+function parseSignalSet_(csv) {
+  if (!csv) return [];
+  return String(csv)
+    .split(",")
+    .map(s => s.trim())
+    .filter(Boolean);
+}
+
+function pickSignals_(scenarioId, models) {
+  const signals = tableToObjects_(SHEETS.SIGNALS);
+  const byId = indexBy_(signals, "SignalID");
+
+  // Prefer default sets embedded in model rows (DefaultSignalSet column)
+  const setA = parseSignalSet_(models.A.DefaultSignalSet);
+  const setB = parseSignalSet_(models.B.DefaultSignalSet);
+  const combined = [...setA, ...setB].filter(Boolean);
+
+  // If no defaults, fall back to random from all signals
+  let poolIds = combined.length ? combined : Object.keys(byId);
+
+  // Deduplicate while preserving order
+  const seen = new Set();
+  poolIds = poolIds.filter(id => {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+
+  // Filter to only signals that exist
+  poolIds = poolIds.filter(id => byId[id]);
+
+  if (poolIds.length === 0) {
+    throw new Error("❌ SIGNALS_DB has no usable signals.");
+  }
+
+  // Shuffle and take up to MAX_SIGNALS_PER_PHASE
+  const shuffled = poolIds.slice();
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+
+  const chosenIds = shuffled.slice(0, MAX_SIGNALS_PER_PHASE);
+  const chosen = chosenIds.map(id => byId[id]);
+
+  // If less than 3, that's fine (still “up to 3”)
+  return chosen;
+}
+
+/** -----------------------------
+ * Render SIM_VIEW
+ * ------------------------------*/
+function renderSimView_(scenarioId) {
+  validateWorkbook_();
+
+  const models = getModelsForScenario_(scenarioId);
+  const chosenSignals = pickSignals_(scenarioId, models);
+
+  // Clear stale student inputs for signals + decision fields
+  clearRow2Cells_(SHEETS.VIEW, [
+    "Signal 1", "Signal 1 Classification",
+    "Signal 2", "Signal 2 Classification",
+    "Signal 3", "Signal 3 Classification",
+    "Allowed Decision", "Decision Selected",
+    "System Feed"
+  ]);
+
+  // Write models
+  writeRow2_(SHEETS.VIEW, {
+    "Model A Objective": String(models.A.ObjectiveLabel || "").trim(),
+    "Model A Projections": formatProjection_(models.A),
+    "Model A Confidence": models.A.ConfidenceScore ?? "",
+
+    "Model B Objective": String(models.B.ObjectiveLabel || "").trim(),
+    "Model B Projections": formatProjection_(models.B),
+    "Model B Confidence": models.B.ConfidenceScore ?? "",
+  });
+
+  // Write signals (text only)
+  const patch = {};
+  chosenSignals.forEach((s, idx) => {
+    const n = idx + 1;
+    patch[`Signal ${n}`] = String(s.SignalText || "").trim();
+  });
+  writeRow2_(SHEETS.VIEW, patch);
+
+  // Apply dropdown validations for each signal classification cell
+  chosenSignals.forEach((s, idx) => {
+    const n = idx + 1;
+    const optKey = String(s.SignalTypeOptionsKey || "").trim();
+    const allowed = optKey ? getOptionValues_(optKey) : [];
+    setDropdownValidation_(SHEETS.VIEW, `Signal ${n} Classification`, allowed);
+  });
+
+  // If fewer than 3 signals selected, clear remaining validation too
+  for (let n = chosenSignals.length + 1; n <= 3; n++) {
+    setDropdownValidation_(SHEETS.VIEW, `Signal ${n} Classification`, []);
+  }
+
+  // System feed: keep it short and “room-like”
+  const ts = Utilities.formatDate(new Date(), TZ, "MMM d, yyyy h:mm a");
+  const msg = `System: Model conflict active. Signals refreshed. (${ts})`;
+  writeRow2_(SHEETS.VIEW, { "System Feed": msg });
+
+  // Store scenario in ScriptProperties (robust even if STATE lacks a column)
+  PropertiesService.getDocumentProperties().setProperty("ACTIVE_SCENARIO_ID", scenarioId);
+}
+
+function renderViewForCurrentPhase_() {
+  const scenarioId = getScenarioId_();
+  renderSimView_(scenarioId);
+}
+
+  }
+
+  const currentPhase = Number(state.CurrentPhase);
+  const phase = getPhaseDef_(currentPhase);
+
+  const nextPhaseNum = phase.NextPhaseNum;
+  if (!nextPhaseNum) {
+    SpreadsheetApp.getUi().alert("No next phase defined.");
+    return;
+  }
+
+  const nextPhase = getPhaseDef_(nextPhaseNum);
+
+  setState_({ CurrentPhase: nextPhaseNum });
+  renderDecisionCard_(nextPhase);
+
+  SpreadsheetApp.getUi().alert(
+    `Advanced to Phase ${nextPhaseNum}: ${nextPhase.PhaseTitle}`
+  );
+}
+/*******************************************************
+ * PART 5 / 8 — Runtime Submit Engine
+ *
+ * Responsibilities:
+ * - Read SIM_VIEW inputs (signals classifications + decision)
+ * - Resolve active signals (IDs preferred; fallback by SignalText)
+ * - Apply effects to STATE
+ * - Append SUBMISSIONS_LOG row
+ * - Advance phase using PHASE_DB
+ * - Phase 4: draw SHOCK (weighted) and switch scenario
+ *
+ * Non-goals:
+ * - No claim code issuance (only in Part 7/8)
+ *******************************************************/
+
+/** =========================
+ * SIM_VIEW readers
+ * ========================= */
+function readSimViewRow2_() {
+  const sh = sh_(SHEETS.VIEW);
+  const map = colMap_(SHEETS.VIEW);
+
+  function v(h) {
+    const col = map[h];
+    return col ? sh.getRange(2, col).getValue() : "";
+  }
+
+  return {
+    signalsText: [v("Signal 1"), v("Signal 2"), v("Signal 3")].map(x => String(x || "").trim()),
+    signalsClass: [
+      v("Signal 1 Classification"),
+      v("Signal 2 Classification"),
+      v("Signal 3 Classification"),
+    ].map(x => String(x || "").trim()),
+    allowedDecision: String(v("Allowed Decision") || "").trim(),
+    decisionSelected: String(v("Decision Selected") || "").trim(),
+    systemFeed: String(v("System Feed") || "").trim(),
+  };
+}
+
+/** =========================
+ * SIGNALS_DB resolver
+ * ========================= */
+function getSignalsIndex_() {
+  const rows = tableToObjects_(SHEETS.SIGNALS);
+  const byId = indexBy_(rows, "SignalID");
+  const byText = {};
+  rows.forEach(r => {
+    const t = String(r.SignalText || "").trim();
+    if (t) byText[t] = r;
+  });
+  return { rows, byId, byText };
+}
+
+// Prefer IDs saved by Part 4 render; fallback to matching SignalText.
+function getActiveSignals_() {
+  const props = PropertiesService.getDocumentProperties();
+  const ids = [
+    props.getProperty("ACTIVE_SIGNAL_1_ID"),
+    props.getProperty("ACTIVE_SIGNAL_2_ID"),
+    props.getProperty("ACTIVE_SIGNAL_3_ID"),
+  ].map(x => String(x || "").trim()).filter(Boolean);
+
+  const view = readSimViewRow2_();
+  const { byId, byText } = getSignalsIndex_();
+
+  // If IDs exist and resolve, use them
+  if (ids.length) {
+    const resolved = ids.map(id => byId[id]).filter(Boolean);
+    if (resolved.length) return resolved;
+  }
+
+  // Fallback by SignalText on sheet
+  const resolvedByText = view.signalsText
+    .filter(Boolean)
+    .map(t => byText[t])
+    .filter(Boolean);
+
+  return resolvedByText;
+}
+
+/** =========================
+ * Effects + posture bonuses
+ * ========================= */
+function clamp_(n, min, max) {
+  const x = Number(n);
+  if (isNaN(x)) return min;
+  return Math.max(min, Math.min(max, x));
+}
+
+function applySignalEffects_(state, activeSignals, classifications) {
+  // Base effects from signals themselves (independent of "right answers")
+  let dSens = 0, dRig = 0, dConf = 0;
+
+  activeSignals.forEach(sig => {
+    dSens += Number(sig.Effect_Sensitivity || 0);
+    dRig  += Number(sig.Effect_RigidityRisk || 0);
+    dConf += Number(sig.Effect_ConfidenceTrap || 0);
+  });
+
+  // Posture adjustments (small, to avoid “quiz” dynamics)
+  // 1) If student leaves classifications blank → confidence trap increases (rushing / disengagement)
+  const blanks = classifications.filter(c => !c).length;
+  if (blanks > 0) dConf += 5 * blanks;
+
+  // 2) If student uses multiple distinct lenses → rigidity risk slightly decreases (flexible thinking)
+  const distinct = new Set(classifications.filter(Boolean)).size;
+  if (distinct >= 2) dRig -= 3;
+
+  // 3) If they explicitly recognize "Objective conflict" anywhere → reduce confidence trap slightly
+  // (we do text-contains so it works with your wording variations)
+  const mentionsObjective = classifications.some(c => /objective conflict/i.test(c));
+  if (mentionsObjective) dConf -= 2;
+
+  const next = {
+    SensitivityIndex: clamp_((Number(state.SensitivityIndex || 0) + dSens), 0, 100),
+    RigidityRisk: clamp_((Number(state.RigidityRisk || 0) + dRig), 0, 100),
+    ConfidenceTrapLevel: clamp_((Number(state.ConfidenceTrapLevel || 0) + dConf), 0, 100),
+  };
+
+  return { next, deltas: { dSens, dRig, dConf } };
+}
+
+/** =========================
+ * SHOCKS (Phase 4)
+ * ========================= */
+function getShocks_() {
+  const rows = tableToObjects_(SHEETS.SHOCKS);
+  return rows.filter(r => String(r.ShockID || "").trim());
+}
+
+function weightedPick_(items, weightKey) {
+  const weights = items.map(it => Math.max(0, Number(it[weightKey] || 0)));
+  const total = weights.reduce((a,b)=>a+b,0);
+  if (total <= 0) return items[Math.floor(Math.random()*items.length)];
+
+  let r = Math.random() * total;
+  for (let i = 0; i < items.length; i++) {
+    r -= weights[i];
+    if (r <= 0) return items[i];
+  }
+  return items[items.length - 1];
+}
+
+function maybeApplyShock_(state, phaseNum) {
+  // Only Phase 4 draws a shock (your design)
+  if (Number(phaseNum) !== 4) return { applied: false };
+
+  const shocks = getShocks_();
+  if (!shocks.length) return { applied: false };
+
+  const shock = weightedPick_(shocks, "Weight");
+  const scenarioId = String(shock.ScenarioIDApplied || "").trim();
+  const msg = String(shock.ImmediateSystemMessage || shock.ShockText || "").trim();
+
+  if (scenarioId) {
+    PropertiesService.getDocumentProperties().setProperty("ACTIVE_SCENARIO_ID", scenarioId);
+    // Re-render models/signals under the new scenario
+    renderSimView_(scenarioId);
+  }
+
+  return { applied: true, shock, scenarioId, msg };
+}
+
+/** =========================
+ * Decision validation
+ * ========================= */
+function requireNonEmpty_(label, value) {
+  if (!String(value || "").trim()) {
+    throw new Error(`❌ Missing required input: ${label}`);
+  }
+}
+
+function validatePhaseInputs_(phaseDef, view) {
+  // Signals: at least 1 classification if signals exist
+  const anySignalShown = view.signalsText.some(Boolean);
+  const anyClass = view.signalsClass.some(Boolean);
+
+  if (anySignalShown && !anyClass) {
+    throw new Error("❌ Classify at least one signal before submitting.");
+  }
+
+  // Decision: only require if AllowedDecisionKey exists (phase may be signal-only)
+  if (phaseDef.AllowedDecisionKey && String(phaseDef.AllowedDecisionKey).trim()) {
+    requireNonEmpty_("Decision Selected", view.decisionSelected);
+  }
+}
+
+/** =========================
+ * System feed writer
+ * ========================= */
+function setSystemFeed_(text) {
+  writeRow2_(SHEETS.VIEW, { "System Feed": String(text || "").trim() });
+}
+
+/** =========================
+ * SUBMIT PHASE — main entrypoint
+ * ========================= */
+function submitPhase_() {
+  validateWorkbook_();
+
+  const cfg = getConfig_();
+  const state = getState_();
+
+  if (state.SIM_Complete) {
+    SpreadsheetApp.getUi().alert("Simulation already completed.");
+    return;
+  }
+
+  const phaseNum = Number(state.CurrentPhase || 1);
+  const phaseDef = getPhaseDef_(phaseNum);
+
+  const view = readSimViewRow2_();
+  validatePhaseInputs_(phaseDef, view);
+
+  // Resolve active signals + apply effects
+  const activeSignals = getActiveSignals_();
+  const eff = applySignalEffects_(state, activeSignals, view.signalsClass);
+
+  setState_(eff.next);
+
+  // Phase 4: possibly apply shock AFTER effects (so sensitivity rises before the shock hits)
+  const shockResult = maybeApplyShock_(state, phaseNum);
+
+  // Append log (header-driven; extra columns are fine)
+  const props = PropertiesService.getDocumentProperties();
+  const scenarioId = props.getProperty("ACTIVE_SCENARIO_ID") || getScenarioId_();
+
+  appendLog_({
+    Timestamp: Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd HH:mm:ss"),
+    PhaseNum: phaseNum,
+    ActiveScenarioID: scenarioId,
+    SignalsShown: view.signalsText.filter(Boolean).join(" | "),
+    SignalClassifications: view.signalsClass.filter(Boolean).join(" | "),
+    DecisionChosen: view.decisionSelected,
+    PathLockedAfter: getState_().PathLocked || "",
+    ModelInControlAfter: getState_().ModelInControl || "",
+    SensitivityIndexAfter: getState_().SensitivityIndex,
+  });
+
+  // Write a tight system update
+  const baseMsg =
+    `System: Phase ${phaseNum} logged. ` +
+    `ΔSens ${eff.deltas.dSens}, ΔRig ${eff.deltas.dRig}, ΔConf ${eff.deltas.dConf}.`;
+
+  if (shockResult.applied) {
+    const shockLine = shockResult.msg ? ` Shock: ${shockResult.msg}` : " Shock applied.";
+    setSystemFeed_(baseMsg + shockLine);
+  } else {
+    setSystemFeed_(baseMsg);
+  }
+
+  // Advance to next phase
+  const nextPhaseNum = phaseDef.NextPhaseNum;
+  if (!nextPhaseNum) {
+    SpreadsheetApp.getUi().alert("No next phase defined. (You may be at the end.)");
+    return;
+  }
+
+  const nextPhase = getPhaseDef_(nextPhaseNum);
+  setState_({ CurrentPhase: nextPhaseNum });
+
+  // Render the new card + refresh view for current scenario
+renderPhasePackage_(nextPhaseNum);
+
+
+  SpreadsheetApp.getUi().alert(`Submitted Phase ${phaseNum}. Now in Phase ${nextPhaseNum}: ${nextPhase.PhaseTitle}`);
+}
+/*******************************************************
+ * PART 6 / 8 — Decision UX + Phase Rules
+ *
+ * Responsibilities:
+ * - Fill SIM_VIEW "Allowed Decision" based on PHASE_DB
+ * - Apply dropdown validation for "Decision Selected"
+ *   using OPTIONS_DB where OptionKey = AllowedDecisionKey
+ * - Keep path reversible: never lock decisions permanently
+ * - Track current lens in STATE.ModelInControl (A/B/None)
+ * - Light rigidity feedback (non-graded)
+ *******************************************************/
+
+/** -----------------------------
+ * OPTIONS_DB helpers (already have getOptionValues_ in Part 4)
+ * ------------------------------*/
+function applyDecisionDropdown_(allowedDecisionKey) {
+  const key = String(allowedDecisionKey || "").trim();
+  const allowedValues = key ? getOptionValues_(key) : [];
+
+  // Put Allowed Decision label in SIM_VIEW so the student sees what kind of move is allowed
+  writeRow2_(SHEETS.VIEW, { "Allowed Decision": key });
+
+  // Apply dropdown validation to "Decision Selected"
+  setDropdownValidation_(SHEETS.VIEW, "Decision Selected", allowedValues);
+
+  // If no options, clear the Decision Selected cell (and validation) to avoid stale picks
+  if (!allowedValues.length) {
+    clearRow2Cells_(SHEETS.VIEW, ["Decision Selected"]);
+  }
+}
+
+/** -----------------------------
+ * Phase-aware render wrapper
+ * - Call this instead of calling renderDecisionCard_ + renderSimView_ separately
+ * ------------------------------*/
+function renderPhasePackage_(phaseNum) {
+  validateWorkbook_();
+
+  const state = getState_();
+  const phaseDef = getPhaseDef_(phaseNum);
+
+  // Render card first (context)
+  renderDecisionCard_(phaseDef);
+
+  // Render models+signals (keeps disagreement alive)
+  const props = PropertiesService.getDocumentProperties();
+  const scenarioId = props.getProperty("ACTIVE_SCENARIO_ID") || getScenarioId_();
+  renderSimView_(scenarioId);
+
+  // Decision UX
+  applyDecisionDropdown_(phaseDef.AllowedDecisionKey);
+
+  // Soft system ping
+  const ts = Utilities.formatDate(new Date(), TZ, "MMM d, h:mm a");
+  setSystemFeed_(`System: Phase ${phaseNum} ready. Choose a lens, then move. (${ts})`);
+}
+
+/** -----------------------------
+ * Reversible path tracking
+ * - This does NOT lock anything.
+ * - It only records the current “lens” so later phases can react.
+ * ------------------------------*/
+function inferLensFromDecision_(decisionText) {
+  const d = String(decisionText || "").toLowerCase();
+
+  // Keep it flexible; you can tighten later.
+  if (/(push|all[- ]?in|aggressive|win[- ]?now|maximize)/i.test(d)) return "A";
+  if (/(protect|hold|flex|optional|conservative|stability|minimize)/i.test(d)) return "B";
+
+  // Unknown / neutral decisions do not force a lens
+  return "";
+}
+
+function updateLensAndRigidity_(decisionSelected, signalClassifications) {
+  const state = getState_();
+  const lens = inferLensFromDecision_(decisionSelected);
+
+  // Track lens (reversible): this is just “what you're acting like right now”
+  if (lens) {
+    setState_({ ModelInControl: lens });
+  } else {
+    // leave as-is; do not wipe unless you want that behavior
+  }
+
+  // Soft rigidity feedback:
+  // If they repeat same lens AND use same classification lens repeatedly, increase rigidity slightly.
+  const lastLens = String(state.ModelInControl || "").trim();
+  const sameLens = lens && lastLens && lens === lastLens;
+
+  const distinct = new Set((signalClassifications || []).filter(Boolean)).size;
+  if (sameLens && distinct <= 1) {
+    setState_({ RigidityRisk: clamp_(Number(state.RigidityRisk || 0) + 4, 0, 100) });
+    return { rigidityPing: true, lens };
+  }
+
+  return { rigidityPing: false, lens };
+}
+
+/** -----------------------------
+ * Patch: upgrade initSim_ and revealNext_ to use renderPhasePackage_
+ * ------------------------------*/
+function initSim_() {
+  validateWorkbook_();
+
+  const firstPhase = 1;
+
+  setState_({
+    CurrentPhase: firstPhase,
+    PathLocked: "",            // never used as a lock in M4L2
+    ModelInControl: "",        // current lens only
+    SensitivityIndex: 0,
+    RigidityRisk: 0,
+    ConfidenceTrapLevel: 0,
+    SIM_Complete: false,
+  });
+
+  renderPhasePackage_(firstPhase);
+}
+
+function revealNext_() {
+  const state = getState_();
+
+  if (state.SIM_Complete) {
+    SpreadsheetApp.getUi().alert("Simulation already completed.");
+    return;
+  }
+
+  const currentPhase = Number(state.CurrentPhase || 1);
+  const phase = getPhaseDef_(currentPhase);
+
+  const nextPhaseNum = phase.NextPhaseNum;
+  if (!nextPhaseNum) {
+    SpreadsheetApp.getUi().alert("No next phase defined.");
+    return;
+  }
+
+  setState_({ CurrentPhase: nextPhaseNum });
+  renderPhasePackage_(nextPhaseNum);
+}
+/*******************************************************
+ * PART 7 / 8 — Final Results + Claim Code
+ *
+ * Responsibilities:
+ * - Interpret accumulated STATE into executive posture
+ * - Write FINAL_RESULTS narrative
+ * - Generate and display a single claim code
+ * - Mark SIM_Complete = true
+ *
+ * Non-goals:
+ * - No correctness judgment
+ * - No optimization feedback
+ *******************************************************/
+
+/** =========================
+ * Executive posture synthesis
+ * ========================= */
+function synthesizePosture_(state) {
+  const sens = Number(state.SensitivityIndex || 0);
+  const rig  = Number(state.RigidityRisk || 0);
+  const conf = Number(state.ConfidenceTrapLevel || 0);
+
+  // These are *interpretive buckets*, not scores
+  let posture = "";
+  let riskProfile = "";
+  let judgmentNote = "";
+
+  if (sens >= 60 && rig <= 40) {
+    posture = "Context-Aware Operator";
+    riskProfile = "High sensitivity to change, low attachment to framework.";
+    judgmentNote =
+      "You treated disagreement as information and adjusted your thinking as context shifted.";
+  } else if (rig >= 60 && conf >= 60) {
+    posture = "Framework-Locked Decision Maker";
+    riskProfile = "Strong commitment to a single lens despite mounting stress.";
+    judgmentNote =
+      "Your models remained clean, but signals suggesting mismatch accumulated.";
+  } else if (conf >= 65 && sens <= 40) {
+    posture = "Confidence-Driven Executor";
+    riskProfile = "Decisions anchored in certainty, less responsive to uncertainty.";
+    judgmentNote =
+      "The clarity of model output carried weight even as assumptions weakened.";
+  } else {
+    posture = "Balanced but Exposed";
+    riskProfile = "Adaptive in parts, rigid in others.";
+    judgmentNote =
+      "You navigated competing frameworks without full collapse or full flexibility.";
+  }
+
+  return { posture, riskProfile, judgmentNote };
+}
+
+/** =========================
+ * FINAL_RESULTS writer
+ * ========================= */
+function writeFinalResults_(state, synthesis) {
+  const sh = sh_(SHEETS.FINAL);
+
+  sh.getRange("A2:F20").clearContent();
+
+  sh.getRange("A2:F2").setValues([[
+    synthesis.posture,
+    synthesis.riskProfile,
+    synthesis.judgmentNote,
+    state.SensitivityIndex,
+    state.RigidityRisk,
+    state.ConfidenceTrapLevel
+  ]]);
+
+  sh.getRange("A4:F10").setValues([[
+    "Key Insight",
+    "Models remained internally consistent throughout the simulation.",
+    "Disagreement did not resolve itself.",
+    "Signals accumulated as context shifted.",
+    "Judgment occurred outside the model.",
+    "This outcome reflects how you interacted with uncertainty."
+  ]]);
+}
+
+/** =========================
+ * Claim code generator
+ * ========================= */
+function generateClaimCode_() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let out = "BOW-";
+  for (let i = 0; i < 8; i++) {
+    out += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return out;
+}
+
+/** =========================
+ * Finalize simulation
+ * ========================= */
+function finalizeSim_() {
+  validateWorkbook_();
+
+  const state = getState_();
+  if (state.SIM_Complete) {
+    SpreadsheetApp.getUi().alert("Simulation already finalized.");
+    return;
+  }
+
+  // Synthesize posture
+  const synthesis = synthesizePosture_(state);
+
+  // Write FINAL_RESULTS
+  writeFinalResults_(state, synthesis);
+
+  // Generate claim code
+  const claimCode = generateClaimCode_();
+
+  // Write claim code terminal
+  const shClaim = sh_(SHEETS.CLAIM);
+  shClaim.getRange("A2:C5").clearContent();
+  shClaim.getRange("A2:C2").setValues([[
+    "Claim Code Issued",
+    claimCode,
+    Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd HH:mm")
+  ]]);
+
+  // Mark complete
+  setState_({
+    SIM_Complete: true,
+  });
+
+  // Log completion
+  appendLog_({
+    Timestamp: Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd HH:mm:ss"),
+    PhaseNum: "FINAL",
+    DecisionChosen: "Simulation completed",
+    ClaimCode: claimCode,
+    ExecutivePosture: synthesis.posture,
+  });
+
+  SpreadsheetApp.getUi().alert(
+    "Simulation complete.\n\nClaim Code issued:\n" + claimCode
+  );
+}
