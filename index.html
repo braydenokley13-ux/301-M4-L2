@@ -1,0 +1,1136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Decision Room Simulator | BOW 301-M4-L2</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Inter:wght@300;400;600;700&family=JetBrains+Mono:wght@400;700&display=swap');
+
+  :root {
+    --bg-dark: #0a0a1a;
+    --bg-card: #12122a;
+    --bg-card-hover: #1a1a3a;
+    --accent-blue: #00d4ff;
+    --accent-purple: #8b5cf6;
+    --accent-green: #00ff88;
+    --accent-red: #ff4466;
+    --accent-orange: #ff8c00;
+    --accent-gold: #ffd700;
+    --text-primary: #e8e8ff;
+    --text-secondary: #8888aa;
+    --glass: rgba(255,255,255,0.05);
+    --glass-border: rgba(255,255,255,0.1);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'Inter', sans-serif;
+    background: var(--bg-dark);
+    color: var(--text-primary);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Animated background */
+  .bg-grid {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    background-image:
+      linear-gradient(rgba(0,212,255,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,212,255,0.03) 1px, transparent 1px);
+    background-size: 50px 50px;
+    animation: gridMove 20s linear infinite;
+    pointer-events: none; z-index: 0;
+  }
+  @keyframes gridMove {
+    0% { transform: translate(0,0); }
+    100% { transform: translate(50px,50px); }
+  }
+
+  .floating-orb {
+    position: fixed; border-radius: 50%; filter: blur(80px); pointer-events: none; z-index: 0;
+  }
+  .orb1 { width: 400px; height: 400px; background: rgba(139,92,246,0.15); top: -100px; right: -100px; animation: float1 8s ease-in-out infinite; }
+  .orb2 { width: 300px; height: 300px; background: rgba(0,212,255,0.1); bottom: -50px; left: -50px; animation: float2 10s ease-in-out infinite; }
+  .orb3 { width: 250px; height: 250px; background: rgba(0,255,136,0.08); top: 50%; left: 50%; animation: float3 12s ease-in-out infinite; }
+  @keyframes float1 { 0%,100% { transform: translate(0,0); } 50% { transform: translate(-30px,30px); } }
+  @keyframes float2 { 0%,100% { transform: translate(0,0); } 50% { transform: translate(20px,-20px); } }
+  @keyframes float3 { 0%,100% { transform: translate(-50%,-50%); } 50% { transform: translate(-40%,-60%); } }
+
+  .container {
+    position: relative; z-index: 1;
+    max-width: 1000px; margin: 0 auto; padding: 20px;
+  }
+
+  /* ===== TITLE SCREEN ===== */
+  .screen { display: none; }
+  .screen.active { display: block; animation: fadeIn 0.5s ease; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+
+  .title-screen { text-align: center; padding-top: 10vh; }
+  .title-badge {
+    display: inline-block; padding: 6px 18px; border-radius: 20px;
+    background: rgba(139,92,246,0.2); border: 1px solid var(--accent-purple);
+    font-family: 'JetBrains Mono', monospace; font-size: 0.75rem;
+    color: var(--accent-purple); letter-spacing: 2px; margin-bottom: 20px;
+  }
+  .title-main {
+    font-family: 'Orbitron', sans-serif; font-size: clamp(2rem, 5vw, 3.5rem);
+    font-weight: 900; line-height: 1.1; margin-bottom: 10px;
+    background: linear-gradient(135deg, var(--accent-blue), var(--accent-purple), var(--accent-green));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+  .title-sub {
+    font-size: 1.1rem; color: var(--text-secondary); margin-bottom: 40px; max-width: 600px; margin-left: auto; margin-right: auto;
+  }
+
+  .level-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; max-width: 700px; margin: 0 auto 30px; }
+  @media (max-width: 600px) { .level-cards { grid-template-columns: 1fr; } }
+
+  .level-card {
+    background: var(--bg-card); border: 1px solid var(--glass-border);
+    border-radius: 16px; padding: 28px; cursor: pointer;
+    transition: all 0.3s ease; position: relative; overflow: hidden;
+  }
+  .level-card:hover {
+    transform: translateY(-4px); border-color: var(--accent-blue);
+    box-shadow: 0 8px 32px rgba(0,212,255,0.15);
+  }
+  .level-card.locked { opacity: 0.5; cursor: not-allowed; }
+  .level-card.locked:hover { transform: none; border-color: var(--glass-border); box-shadow: none; }
+  .level-icon { font-size: 2.5rem; margin-bottom: 12px; }
+  .level-tag {
+    display: inline-block; padding: 3px 10px; border-radius: 8px; font-size: 0.7rem;
+    font-weight: 700; letter-spacing: 1px; margin-bottom: 10px;
+  }
+  .tag-nba { background: rgba(0,212,255,0.15); color: var(--accent-blue); }
+  .tag-nfl { background: rgba(139,92,246,0.15); color: var(--accent-purple); }
+  .level-card h3 { font-family: 'Orbitron', sans-serif; font-size: 1.1rem; margin-bottom: 6px; }
+  .level-card p { font-size: 0.85rem; color: var(--text-secondary); line-height: 1.5; }
+  .level-difficulty {
+    position: absolute; top: 12px; right: 12px; font-size: 0.65rem; padding: 3px 8px;
+    border-radius: 6px; font-weight: 700; letter-spacing: 1px;
+  }
+  .diff-medium { background: rgba(255,140,0,0.2); color: var(--accent-orange); }
+  .diff-hard { background: rgba(255,68,102,0.2); color: var(--accent-red); }
+
+  /* ===== GAME SCREEN ===== */
+  .game-header {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 12px 20px; background: var(--bg-card); border-radius: 12px;
+    border: 1px solid var(--glass-border); margin-bottom: 20px;
+  }
+  .game-header-left { display: flex; align-items: center; gap: 12px; }
+  .game-header h2 { font-family: 'Orbitron', sans-serif; font-size: 0.9rem; }
+  .phase-badge {
+    padding: 4px 12px; border-radius: 8px; font-size: 0.7rem; font-weight: 700;
+    background: rgba(0,212,255,0.15); color: var(--accent-blue); letter-spacing: 1px;
+    font-family: 'JetBrains Mono', monospace;
+  }
+  .back-btn {
+    background: rgba(255,255,255,0.05); border: 1px solid var(--glass-border);
+    color: var(--text-secondary); padding: 6px 14px; border-radius: 8px;
+    cursor: pointer; font-size: 0.8rem; transition: all 0.2s;
+  }
+  .back-btn:hover { background: rgba(255,68,102,0.15); color: var(--accent-red); border-color: var(--accent-red); }
+
+  /* Meters */
+  .meters-bar {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 20px;
+  }
+  @media (max-width: 600px) { .meters-bar { grid-template-columns: 1fr; } }
+  .meter {
+    background: var(--bg-card); border: 1px solid var(--glass-border);
+    border-radius: 12px; padding: 14px 16px;
+  }
+  .meter-label {
+    font-size: 0.7rem; color: var(--text-secondary); letter-spacing: 1px;
+    font-weight: 600; margin-bottom: 8px; text-transform: uppercase;
+  }
+  .meter-bar-wrap {
+    height: 8px; background: rgba(255,255,255,0.05); border-radius: 4px; overflow: hidden; margin-bottom: 4px;
+  }
+  .meter-bar-fill {
+    height: 100%; border-radius: 4px; transition: width 0.8s ease, background 0.5s ease;
+  }
+  .meter-value { font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; font-weight: 700; }
+  .fill-sensitivity { background: linear-gradient(90deg, var(--accent-blue), var(--accent-green)); }
+  .fill-rigidity { background: linear-gradient(90deg, var(--accent-orange), var(--accent-red)); }
+  .fill-confidence { background: linear-gradient(90deg, var(--accent-purple), var(--accent-red)); }
+
+  /* Scene card */
+  .scene-card {
+    background: var(--bg-card); border: 1px solid var(--glass-border);
+    border-radius: 16px; padding: 24px; margin-bottom: 20px;
+    position: relative; overflow: hidden;
+  }
+  .scene-card::before {
+    content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px;
+    background: linear-gradient(90deg, var(--accent-blue), var(--accent-purple), var(--accent-green));
+  }
+  .scene-title {
+    font-family: 'Orbitron', sans-serif; font-size: 1.1rem; margin-bottom: 8px;
+  }
+  .scene-text { color: var(--text-secondary); line-height: 1.7; font-size: 0.95rem; }
+  .scene-text strong { color: var(--text-primary); }
+
+  /* Models side by side */
+  .models-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px; }
+  @media (max-width: 600px) { .models-grid { grid-template-columns: 1fr; } }
+  .model-card {
+    background: var(--bg-card); border: 2px solid var(--glass-border);
+    border-radius: 14px; padding: 20px; transition: all 0.3s;
+  }
+  .model-card.model-a { border-top: 3px solid var(--accent-blue); }
+  .model-card.model-b { border-top: 3px solid var(--accent-purple); }
+  .model-name {
+    font-family: 'Orbitron', sans-serif; font-size: 0.85rem; margin-bottom: 4px;
+  }
+  .model-name.a-color { color: var(--accent-blue); }
+  .model-name.b-color { color: var(--accent-purple); }
+  .model-subtitle { font-size: 0.75rem; color: var(--text-secondary); margin-bottom: 12px; }
+  .model-stats { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+  .model-stat {
+    display: flex; justify-content: space-between; font-size: 0.8rem;
+    padding: 4px 8px; background: rgba(255,255,255,0.02); border-radius: 6px;
+  }
+  .model-stat .label { color: var(--text-secondary); }
+  .model-stat .val { font-family: 'JetBrains Mono', monospace; font-weight: 700; }
+  .model-blindspot {
+    font-size: 0.75rem; padding: 8px 10px; border-radius: 8px;
+    background: rgba(255,68,102,0.08); border: 1px solid rgba(255,68,102,0.2);
+    color: var(--accent-red);
+  }
+
+  /* Signals */
+  .signals-section { margin-bottom: 20px; }
+  .section-title {
+    font-family: 'Orbitron', sans-serif; font-size: 0.85rem; margin-bottom: 12px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .signal-card {
+    background: var(--bg-card); border: 1px solid var(--glass-border);
+    border-radius: 12px; padding: 16px; margin-bottom: 10px;
+    transition: all 0.3s;
+  }
+  .signal-card:hover { border-color: rgba(0,212,255,0.3); }
+  .signal-text { font-size: 0.9rem; margin-bottom: 10px; line-height: 1.5; }
+  .signal-classify {
+    display: flex; flex-wrap: wrap; gap: 6px;
+  }
+  .classify-btn {
+    padding: 5px 12px; border-radius: 8px; font-size: 0.72rem;
+    background: rgba(255,255,255,0.05); border: 1px solid var(--glass-border);
+    color: var(--text-secondary); cursor: pointer; transition: all 0.2s;
+    font-family: 'Inter', sans-serif;
+  }
+  .classify-btn:hover { background: rgba(0,212,255,0.1); color: var(--accent-blue); border-color: var(--accent-blue); }
+  .classify-btn.selected {
+    background: rgba(0,212,255,0.15); color: var(--accent-blue);
+    border-color: var(--accent-blue); font-weight: 600;
+  }
+  .classify-btn.correct {
+    background: rgba(0,255,136,0.15); color: var(--accent-green);
+    border-color: var(--accent-green);
+  }
+  .classify-btn.wrong {
+    background: rgba(255,68,102,0.15); color: var(--accent-red);
+    border-color: var(--accent-red);
+  }
+
+  /* Decision buttons */
+  .decision-section { margin-bottom: 20px; }
+  .decision-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 600px) { .decision-grid { grid-template-columns: 1fr; } }
+  .decision-btn {
+    background: var(--bg-card); border: 2px solid var(--glass-border);
+    border-radius: 12px; padding: 16px; cursor: pointer;
+    text-align: left; transition: all 0.3s; font-family: 'Inter', sans-serif;
+  }
+  .decision-btn:hover {
+    border-color: var(--accent-blue); transform: translateY(-2px);
+    box-shadow: 0 4px 20px rgba(0,212,255,0.1);
+  }
+  .decision-btn.selected {
+    border-color: var(--accent-green); background: rgba(0,255,136,0.05);
+    box-shadow: 0 4px 20px rgba(0,255,136,0.1);
+  }
+  .decision-btn h4 { font-size: 0.9rem; margin-bottom: 4px; }
+  .decision-btn p { font-size: 0.78rem; color: var(--text-secondary); line-height: 1.4; }
+
+  /* Submit / advance */
+  .action-bar { display: flex; gap: 12px; justify-content: center; margin-bottom: 30px; }
+  .btn-primary {
+    padding: 12px 32px; border-radius: 12px; font-size: 0.9rem; font-weight: 700;
+    font-family: 'Orbitron', sans-serif; cursor: pointer; border: none;
+    background: linear-gradient(135deg, var(--accent-blue), var(--accent-purple));
+    color: #fff; transition: all 0.3s; letter-spacing: 1px;
+  }
+  .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 6px 24px rgba(0,212,255,0.3); }
+  .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; box-shadow: none; }
+
+  .btn-secondary {
+    padding: 12px 32px; border-radius: 12px; font-size: 0.9rem; font-weight: 600;
+    font-family: 'Inter', sans-serif; cursor: pointer;
+    background: transparent; border: 2px solid var(--glass-border);
+    color: var(--text-secondary); transition: all 0.3s;
+  }
+  .btn-secondary:hover { border-color: var(--accent-purple); color: var(--accent-purple); }
+
+  /* Shock overlay */
+  .shock-overlay {
+    display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.85); z-index: 100;
+    justify-content: center; align-items: center;
+  }
+  .shock-overlay.active { display: flex; }
+  .shock-box {
+    background: var(--bg-card); border: 2px solid var(--accent-red);
+    border-radius: 20px; padding: 40px; max-width: 500px; text-align: center;
+    animation: shockPulse 0.5s ease;
+  }
+  @keyframes shockPulse {
+    0% { transform: scale(0.8); opacity: 0; }
+    50% { transform: scale(1.05); }
+    100% { transform: scale(1); opacity: 1; }
+  }
+  .shock-icon { font-size: 3rem; margin-bottom: 12px; }
+  .shock-title { font-family: 'Orbitron', sans-serif; color: var(--accent-red); font-size: 1.2rem; margin-bottom: 10px; }
+  .shock-text { color: var(--text-secondary); line-height: 1.6; margin-bottom: 20px; }
+
+  /* Results screen */
+  .results-card {
+    background: var(--bg-card); border: 1px solid var(--glass-border);
+    border-radius: 20px; padding: 32px; text-align: center; margin-bottom: 20px;
+  }
+  .posture-icon { font-size: 4rem; margin-bottom: 12px; }
+  .posture-title {
+    font-family: 'Orbitron', sans-serif; font-size: 1.3rem; margin-bottom: 8px;
+    background: linear-gradient(135deg, var(--accent-blue), var(--accent-green));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+  }
+  .posture-judgment { color: var(--text-secondary); line-height: 1.7; max-width: 550px; margin: 0 auto 20px; }
+
+  .final-meters { display: grid; grid-template-columns: repeat(3,1fr); gap: 12px; margin-bottom: 24px; }
+  @media (max-width: 600px) { .final-meters { grid-template-columns: 1fr; } }
+  .final-meter {
+    padding: 16px; border-radius: 12px; background: rgba(255,255,255,0.03);
+    border: 1px solid var(--glass-border);
+  }
+  .final-meter .fm-label { font-size: 0.7rem; color: var(--text-secondary); letter-spacing: 1px; margin-bottom: 6px; text-transform: uppercase; }
+  .final-meter .fm-value { font-family: 'Orbitron', sans-serif; font-size: 1.5rem; font-weight: 900; }
+
+  /* Claim code */
+  .claim-code-box {
+    background: linear-gradient(135deg, rgba(0,212,255,0.08), rgba(139,92,246,0.08));
+    border: 2px solid var(--accent-gold);
+    border-radius: 16px; padding: 24px; text-align: center; margin-bottom: 20px;
+    animation: goldGlow 2s ease-in-out infinite alternate;
+  }
+  @keyframes goldGlow {
+    0% { box-shadow: 0 0 10px rgba(255,215,0,0.1); }
+    100% { box-shadow: 0 0 30px rgba(255,215,0,0.2); }
+  }
+  .claim-label {
+    font-size: 0.75rem; color: var(--accent-gold); letter-spacing: 2px;
+    font-weight: 700; margin-bottom: 8px; text-transform: uppercase;
+  }
+  .claim-code {
+    font-family: 'JetBrains Mono', monospace; font-size: 1.8rem; font-weight: 700;
+    color: var(--accent-gold); letter-spacing: 4px; margin-bottom: 6px;
+  }
+  .claim-note { font-size: 0.75rem; color: var(--text-secondary); }
+
+  /* Progress dots */
+  .phase-dots {
+    display: flex; justify-content: center; gap: 8px; margin-bottom: 20px;
+  }
+  .phase-dot {
+    width: 12px; height: 12px; border-radius: 50%;
+    background: rgba(255,255,255,0.1); border: 2px solid var(--glass-border);
+    transition: all 0.3s;
+  }
+  .phase-dot.completed { background: var(--accent-green); border-color: var(--accent-green); }
+  .phase-dot.current { background: var(--accent-blue); border-color: var(--accent-blue); box-shadow: 0 0 10px rgba(0,212,255,0.5); animation: dotPulse 1.5s infinite; }
+  @keyframes dotPulse { 0%,100% { box-shadow: 0 0 10px rgba(0,212,255,0.3); } 50% { box-shadow: 0 0 20px rgba(0,212,255,0.6); } }
+
+  /* Toast */
+  .toast {
+    position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%) translateY(100px);
+    background: var(--bg-card); border: 1px solid var(--accent-green);
+    border-radius: 12px; padding: 12px 24px; font-size: 0.85rem; z-index: 200;
+    transition: transform 0.4s ease; color: var(--accent-green);
+  }
+  .toast.show { transform: translateX(-50%) translateY(0); }
+
+  /* Timer bar */
+  .timer-bar {
+    height: 4px; background: rgba(255,255,255,0.05); border-radius: 2px;
+    margin-bottom: 20px; overflow: hidden;
+  }
+  .timer-fill {
+    height: 100%; background: linear-gradient(90deg, var(--accent-green), var(--accent-orange), var(--accent-red));
+    border-radius: 2px; transition: width 1s linear;
+  }
+
+  .hidden { display: none !important; }
+
+  /* Streak indicator */
+  .streak-badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 3px 10px; border-radius: 8px; font-size: 0.7rem; font-weight: 700;
+    background: rgba(255,215,0,0.15); color: var(--accent-gold);
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<div class="bg-grid"></div>
+<div class="floating-orb orb1"></div>
+<div class="floating-orb orb2"></div>
+<div class="floating-orb orb3"></div>
+
+<div class="container">
+
+  <!-- ==================== TITLE SCREEN ==================== -->
+  <div id="titleScreen" class="screen active">
+    <div class="title-screen">
+      <div class="title-badge">BOW TRACK 301 &bull; MODULE 4 &bull; LESSON 2</div>
+      <h1 class="title-main">DECISION ROOM<br>SIMULATOR</h1>
+      <p class="title-sub">You're in the front office. The models disagree. The clock is ticking. Every call you make shapes the outcome. Can you handle the pressure?</p>
+
+      <div class="level-cards">
+        <div class="level-card" onclick="startLevel(1)">
+          <div class="level-difficulty diff-medium">MEDIUM</div>
+          <div class="level-icon">🏀</div>
+          <span class="level-tag tag-nba">NBA</span>
+          <h3>The Trade Deadline</h3>
+          <p>You're GM of the <strong>Oklahoma City Thunder</strong>. The analytics team and the scouting department disagree on a blockbuster trade for <strong>Trae Young</strong>. 48 hours until the deadline.</p>
+        </div>
+        <div class="level-card" id="level2Card" onclick="startLevel(2)">
+          <div class="level-difficulty diff-hard">HARD</div>
+          <div class="level-icon">🏈</div>
+          <span class="level-tag tag-nfl">NFL</span>
+          <h3>Draft Day War Room</h3>
+          <p>You're GM of the <strong>New England Patriots</strong>. You hold the #3 pick. Two franchise-changing prospects, two conflicting scouting models. The clock is at 10 minutes.</p>
+        </div>
+      </div>
+
+      <p style="font-size:0.75rem;color:var(--text-secondary);">Complete each level to earn unique claim codes</p>
+    </div>
+  </div>
+
+  <!-- ==================== GAME SCREEN ==================== -->
+  <div id="gameScreen" class="screen">
+    <div class="game-header">
+      <div class="game-header-left">
+        <h2 id="gameTitle">LEVEL 1</h2>
+        <span class="phase-badge" id="phaseBadge">PHASE 1 / 5</span>
+        <span class="streak-badge hidden" id="streakBadge">🔥 0</span>
+      </div>
+      <button class="back-btn" onclick="backToTitle()">✕ QUIT</button>
+    </div>
+
+    <div class="phase-dots" id="phaseDots"></div>
+
+    <div class="timer-bar hidden" id="timerBar">
+      <div class="timer-fill" id="timerFill" style="width:100%"></div>
+    </div>
+
+    <div class="meters-bar">
+      <div class="meter">
+        <div class="meter-label">🎯 Awareness Index</div>
+        <div class="meter-bar-wrap"><div class="meter-bar-fill fill-sensitivity" id="meterSensitivity" style="width:15%"></div></div>
+        <div class="meter-value" id="valSensitivity">15</div>
+      </div>
+      <div class="meter">
+        <div class="meter-label">🔒 Rigidity Risk</div>
+        <div class="meter-bar-wrap"><div class="meter-bar-fill fill-rigidity" id="meterRigidity" style="width:10%"></div></div>
+        <div class="meter-value" id="valRigidity">10</div>
+      </div>
+      <div class="meter">
+        <div class="meter-label">⚡ Confidence Trap</div>
+        <div class="meter-bar-wrap"><div class="meter-bar-fill fill-confidence" id="meterConfidence" style="width:10%"></div></div>
+        <div class="meter-value" id="valConfidence">10</div>
+      </div>
+    </div>
+
+    <div class="scene-card" id="sceneCard">
+      <h3 class="scene-title" id="sceneTitle"></h3>
+      <div class="scene-text" id="sceneText"></div>
+    </div>
+
+    <div class="models-grid" id="modelsGrid"></div>
+
+    <div class="signals-section" id="signalsSection"></div>
+
+    <div class="decision-section hidden" id="decisionSection">
+      <div class="section-title">⚡ YOUR CALL</div>
+      <div class="decision-grid" id="decisionGrid"></div>
+    </div>
+
+    <div class="action-bar">
+      <button class="btn-primary" id="submitBtn" onclick="submitPhase()" disabled>LOCK IN</button>
+    </div>
+  </div>
+
+  <!-- ==================== RESULTS SCREEN ==================== -->
+  <div id="resultsScreen" class="screen">
+    <div class="results-card">
+      <div class="posture-icon" id="postureIcon"></div>
+      <h2 class="posture-title" id="postureTitle"></h2>
+      <p class="posture-judgment" id="postureJudgment"></p>
+
+      <div class="final-meters" id="finalMeters"></div>
+    </div>
+
+    <div class="claim-code-box">
+      <div class="claim-label">🏆 CLAIM CODE EARNED</div>
+      <div class="claim-code" id="claimCode"></div>
+      <div class="claim-note">Screenshot this code as proof of completion</div>
+    </div>
+
+    <div class="action-bar">
+      <button class="btn-primary" onclick="backToTitle()">BACK TO MENU</button>
+    </div>
+  </div>
+</div>
+
+<!-- Shock overlay -->
+<div class="shock-overlay" id="shockOverlay">
+  <div class="shock-box">
+    <div class="shock-icon" id="shockIcon">⚠️</div>
+    <h3 class="shock-title" id="shockTitle">BREAKING NEWS</h3>
+    <p class="shock-text" id="shockText"></p>
+    <button class="btn-primary" onclick="dismissShock()">CONTINUE</button>
+  </div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<script>
+// =========================================================================
+//  DECISION ROOM SIMULATOR — Full Game Engine
+// =========================================================================
+
+// ---- STATIC CLAIM CODES (non-changing) ----
+const CLAIM_CODES = {
+  1: { adaptive: '301-M4-L2-K47', rigid: '301-M4-L2-R82' },
+  2: { adaptive: '301-M4-L2-T19', rigid: '301-M4-L2-W63' }
+};
+
+// ---- GAME STATE ----
+let state = {
+  level: 0,
+  phase: 1,
+  sensitivity: 15,
+  rigidity: 10,
+  confidence: 10,
+  classifications: {},
+  decisions: [],
+  streak: 0,
+  shockTriggered: false,
+  selectedDecision: null,
+  phaseClassified: {},
+  levelComplete: { 1: false, 2: false }
+};
+
+// ---- LEVEL DATA ----
+const LEVELS = {
+  1: {
+    title: 'THE TRADE DEADLINE',
+    subtitle: 'OKC Thunder Front Office',
+    modelA: {
+      name: 'ANALYTICS ENGINE',
+      subtitle: '"Win-Now Maximizer"',
+      color: 'a-color',
+      objective: 'Maximize 2025-26 championship probability',
+      stats: [
+        { label: 'Title Prob Boost', val: '+18%' },
+        { label: 'Cap Flexibility', val: '-$24M' },
+        { label: 'Injury Risk Factor', val: 'HIGH' },
+        { label: 'Confidence', val: '93%' }
+      ],
+      blindspot: 'Assumes Trae Young stays healthy and fits OKC\'s defensive system'
+    },
+    modelB: {
+      name: 'SCOUTING DEPT',
+      subtitle: '"Asset Preservation"',
+      color: 'b-color',
+      objective: 'Protect long-term championship window',
+      stats: [
+        { label: 'Title Prob Boost', val: '+5%' },
+        { label: 'Cap Flexibility', val: '+$12M' },
+        { label: 'Injury Risk Factor', val: 'LOW' },
+        { label: 'Confidence', val: '91%' }
+      ],
+      blindspot: 'Assumes current young core will develop on schedule without a proven playmaker'
+    },
+    phases: [
+      {
+        title: 'INITIAL DISAGREEMENT',
+        text: 'The <strong>Atlanta Hawks</strong> have called. They\'re willing to trade <strong>Trae Young</strong> for <strong>Josh Giddey</strong>, <strong>Cason Wallace</strong>, and two first-round picks. Your analytics engine says this catapults OKC into title favorites alongside <strong>Shai Gilgeous-Alexander</strong>. Your scouting department says you\'re mortgaging the future. Both models are confident. Both can\'t be right.',
+        hasDecision: true,
+        signals: [
+          { id: 'S1', text: 'The analytics model values Trae Young\'s 27 PPG and 11 APG as an immediate ceiling raiser, while scouting sees the defensive liability he brings to OKC\'s elite defense.', correctType: 'objective', types: ['objective','timeline','risk','fragility','optionality'] },
+          { id: 'S2', text: 'Analytics projects a 3-year championship window. Scouting projects a 7-year window if you keep your young assets.', correctType: 'timeline', types: ['objective','timeline','risk','fragility','optionality'] }
+        ]
+      },
+      {
+        title: 'SIGNALS ACCUMULATE',
+        text: 'New intel drops. <strong>Trae Young</strong> just dropped 42 points against the Celtics. Meanwhile, <strong>Cason Wallace</strong> had his best game of the season—22 points and 6 steals. Neither data point resolves the disagreement. If anything, both sides feel more validated.',
+        hasDecision: false,
+        signals: [
+          { id: 'S3', text: 'Young\'s usage rate would need to drop from 33% to 25% to co-exist with SGA. No player has successfully made that adjustment mid-season in the last decade.', correctType: 'fragility', types: ['objective','timeline','risk','fragility','optionality'] },
+          { id: 'S4', text: 'Losing two first-round picks means OKC can\'t trade for another piece if Chet Holmgren gets injured again.', correctType: 'risk', types: ['objective','timeline','risk','fragility','optionality'] }
+        ]
+      },
+      {
+        title: 'DECISION PRESSURE',
+        text: 'The Hawks just called back. <strong>Miami</strong> is offering <strong>Tyler Herro</strong> plus picks. Atlanta will take OKC\'s deal, but they need an answer by midnight. ESPN\'s <strong>Adrian Wojnarowski\'s</strong> replacement is tweeting that OKC is "closing in on a deal." Your owner, <strong>Clay Bennett</strong>, texts you: "I trust you, but I want to win now." The pressure is real.',
+        hasDecision: true,
+        signals: [
+          { id: 'S5', text: 'If Miami gets Young, they become a serious Eastern Conference threat, potentially meeting OKC in the Finals—a matchup that favors Miami with Young running pick-and-roll.', correctType: 'risk', types: ['objective','timeline','risk','fragility','optionality'] }
+        ]
+      },
+      {
+        title: 'REALITY SHIFTS',
+        text: 'Phase 4 will present a sudden change in circumstances...',
+        hasDecision: true,
+        signals: [],
+        shock: {
+          icon: '🚨',
+          title: 'INJURY REPORT ALERT',
+          text: 'ESPN BREAKING: Chet Holmgren has been diagnosed with a stress fracture in his right foot. He\'s OUT 8-10 weeks minimum. OKC\'s title window with the current roster just got significantly smaller. Does this make the trade more urgent—or more reckless?'
+        }
+      },
+      {
+        title: 'EXECUTIVE JUDGMENT',
+        text: 'It\'s 11:45 PM. The trade deadline is in 15 minutes. <strong>Chet Holmgren</strong> is hurt. The Hawks are waiting. Your analytics engine now shows championship probability <em>dropping to 8% without a move</em>. Your scouts still say the young core + cap space is the smarter long play. <strong>Shai</strong> just texted the group chat: "Whatever you decide, we\'ll make it work." This is your call.',
+        hasDecision: true,
+        signals: [
+          { id: 'S6', text: 'Both models still show 90%+ confidence despite using the same injury data to reach opposite conclusions.', correctType: 'fragility', types: ['objective','timeline','risk','fragility','optionality'] }
+        ]
+      }
+    ],
+    decisions: [
+      { key: 'push', label: '🔥 MAKE THE TRADE', desc: 'Send Giddey, Wallace, and the picks. Get Trae Young. Go all-in on winning now.' },
+      { key: 'hold', label: '🛡️ REJECT THE DEAL', desc: 'Keep your assets. Trust the development path. Let Miami have Young.' },
+      { key: 'hybrid', label: '🔀 COUNTER-OFFER', desc: 'Offer Giddey + one pick only. Keep Wallace as insurance. See if Atlanta bites.' },
+      { key: 'reframe', label: '🧠 PIVOT TARGET', desc: 'Pass on Young entirely. Use the assets to target a defensive big like Brook Lopez instead.' }
+    ],
+    shocks: [
+      { icon: '🚨', title: 'INJURY REPORT ALERT', text: 'ESPN BREAKING: Chet Holmgren has been diagnosed with a stress fracture in his right foot. He\'s OUT 8-10 weeks minimum. OKC\'s title window with the current roster just got significantly smaller. Does this make the trade more urgent—or more reckless?' },
+    ]
+  },
+
+  2: {
+    title: 'DRAFT DAY WAR ROOM',
+    subtitle: 'New England Patriots HQ',
+    modelA: {
+      name: 'PRO ANALYTICS MODEL',
+      subtitle: '"Franchise QB Ceiling"',
+      color: 'a-color',
+      objective: 'Maximize Super Bowl probability in 2-3 year window',
+      stats: [
+        { label: 'Playoff Prob Boost', val: '+22%' },
+        { label: 'Cap Commitment', val: '$38M/yr' },
+        { label: 'Bust Probability', val: '28%' },
+        { label: 'Confidence', val: '94%' }
+      ],
+      blindspot: 'Assumes the offensive line can be fixed quickly enough to protect a pocket passer'
+    },
+    modelB: {
+      name: 'FILM STUDY DEPT',
+      subtitle: '"Defensive Anchor"',
+      color: 'b-color',
+      objective: 'Build sustainable contender through elite defense',
+      stats: [
+        { label: 'Playoff Prob Boost', val: '+14%' },
+        { label: 'Cap Commitment', val: '$22M/yr' },
+        { label: 'Bust Probability', val: '12%' },
+        { label: 'Confidence', val: '92%' }
+      ],
+      blindspot: 'Assumes the current QB situation can produce enough offense to compete'
+    },
+    phases: [
+      {
+        title: 'THE BOARD IS SET',
+        text: 'The <strong>NFL Draft</strong> is live. The <strong>Jaguars</strong> took the OT at #1. The <strong>Browns</strong> grabbed a WR at #2. You\'re on the clock with pick #3. Your analytics model says take <strong>Carson Beck</strong>, the Georgia QB—elite arm talent, franchise-changer. Your film room says take <strong>Mason Graham</strong>, the Michigan DT—the most NFL-ready defender in a decade. Both sides are screaming. You have 10 minutes.',
+        hasDecision: true,
+        signals: [
+          { id: 'S1', text: 'The analytics model projects wins above replacement. Film study evaluates scheme fit and locker room impact—fundamentally different success metrics.', correctType: 'objective', types: ['objective','timeline','risk','fragility','optionality'] },
+          { id: 'S2', text: 'Beck projects as a 10-year franchise QB. Graham projects as an 8-year dominant force. The analytics model weights year-1 impact more heavily.', correctType: 'timeline', types: ['objective','timeline','risk','fragility','optionality'] }
+        ]
+      },
+      {
+        title: 'INTEL FLOODS IN',
+        text: 'Your phone is blowing up. A league source says the <strong>Giants</strong> at #4 are desperate for Beck and might leapfrog you via trade. Meanwhile, your medical staff flags that Beck had a knee scope in January that wasn\'t publicly reported. <strong>Graham</strong> has zero medical flags and hasn\'t missed a game in 3 years.',
+        hasDecision: false,
+        signals: [
+          { id: 'S3', text: 'Beck\'s entire projection rests on his knee being 100%. One re-injury and the pick becomes the worst in franchise history.', correctType: 'fragility', types: ['objective','timeline','risk','fragility','optionality'] },
+          { id: 'S4', text: 'If you pass on Beck and he becomes a star in New York, you\'ll face him twice a year for a decade. If Graham busts, you\'ve wasted a top-3 pick on a position you could fill in free agency.', correctType: 'risk', types: ['objective','timeline','risk','fragility','optionality'] }
+        ]
+      },
+      {
+        title: 'THE CLOCK IS TICKING',
+        text: 'Seven minutes gone. <strong>Robert Kraft</strong> just walked into the war room. He doesn\'t say anything—just stands in the corner watching. Your offensive coordinator whispers, "We <em>need</em> a QB." Your defensive coordinator fires back, "We need to stop people first." ESPN cuts to your war room camera. <strong>3 minutes left on the clock.</strong>',
+        hasDecision: true,
+        signals: [
+          { id: 'S5', text: 'Picking for organizational need (QB) vs. best available talent (Graham) are two different philosophies. Your models can\'t reconcile them because they optimize for different definitions of "best."', correctType: 'optionality', types: ['objective','timeline','risk','fragility','optionality'] }
+        ]
+      },
+      {
+        title: 'THE CURVEBALL',
+        text: 'Phase 4 will present a sudden change...',
+        hasDecision: true,
+        signals: [],
+        shock: {
+          icon: '📱',
+          title: 'TRADE CALL INCOMING',
+          text: 'The GIANTS are calling! They\'re offering their #4 pick PLUS a 2026 first-round pick AND a 2026 third-rounder to swap spots. They clearly want Beck. If you trade back one spot, you still get Graham AND gain a future first. But Beck goes to a division rival forever. Do you take the deal, or stick with your pick?'
+        }
+      },
+      {
+        title: 'THE FINAL CARD',
+        text: '<strong>90 seconds on the clock.</strong> The Giants\' offer is on the table. Your analytics model is flashing red—"DO NOT LET BECK GO TO A RIVAL." Your film team is calm: "Graham + extra picks is objectively better value." <strong>Bill Belichick\'s ghost</strong> echoes in the building: <em>"Do your job."</em> The commissioner is walking to the podium. Make the call.',
+        hasDecision: true,
+        signals: [
+          { id: 'S6', text: 'Both models maintain 90%+ confidence while recommending opposite actions using the same information—the clearest sign that the disagreement is philosophical, not analytical.', correctType: 'fragility', types: ['objective','timeline','risk','fragility','optionality'] }
+        ]
+      }
+    ],
+    decisions: [
+      { key: 'push', label: '🎯 DRAFT BECK (#3)', desc: 'Take the franchise QB. Ignore the medical flag. Bet on the ceiling.' },
+      { key: 'hold', label: '🛡️ DRAFT GRAHAM (#3)', desc: 'Take the safest, most dominant player. Build through defense.' },
+      { key: 'hybrid', label: '🔀 TRADE BACK TO #4', desc: 'Accept the Giants\' offer. Get Graham + extra future picks. Let Beck go to a rival.' },
+      { key: 'reframe', label: '🧠 TRADE DOWN FURTHER', desc: 'Call teams in the 6-10 range. Accumulate more picks. Take BPA later.' }
+    ],
+    shocks: [
+      { icon: '📱', title: 'TRADE CALL INCOMING', text: 'The GIANTS are calling! They\'re offering their #4 pick PLUS a 2026 first-round pick AND a 2026 third-rounder to swap spots. They clearly want Beck. If you trade back one spot, you still get Graham AND gain a future first. But Beck goes to a division rival forever.' }
+    ]
+  }
+};
+
+// ---- SIGNAL TYPES for display ----
+const SIGNAL_LABELS = {
+  objective: 'Objective Conflict',
+  timeline: 'Time Horizon Mismatch',
+  risk: 'Risk Asymmetry',
+  fragility: 'Assumption Fragility',
+  optionality: 'Optionality Bias'
+};
+
+// ---- EFFECTS per signal type classification ----
+const SIGNAL_EFFECTS = {
+  objective:   { sensitivity: +8, rigidity: -3, confidence: -4 },
+  timeline:    { sensitivity: +6, rigidity: +2, confidence: +3 },
+  risk:        { sensitivity: +10, rigidity: +5, confidence: +5 },
+  fragility:   { sensitivity: +12, rigidity: +8, confidence: +8 },
+  optionality: { sensitivity: +5, rigidity: -4, confidence: +2 }
+};
+
+// Bonus/penalty for correct classification
+const CORRECT_BONUS = { sensitivity: +5, rigidity: -3, confidence: -3 };
+const WRONG_PENALTY = { sensitivity: -2, rigidity: +4, confidence: +5 };
+
+// ---- DECISION EFFECTS ----
+const DECISION_EFFECTS = {
+  push:    { sensitivity: -5, rigidity: +10, confidence: +8 },
+  hold:    { sensitivity: +3, rigidity: +5, confidence: +3 },
+  hybrid:  { sensitivity: +6, rigidity: -3, confidence: -2 },
+  reframe: { sensitivity: +10, rigidity: -8, confidence: -5 }
+};
+
+// ---- POSTURES ----
+function getPosture(s, r, c) {
+  if (s >= 55 && r <= 40) return {
+    icon: '🧭', title: 'Context-Aware Operator',
+    judgment: 'You treated disagreement as information. When signals conflicted, you adjusted your lens rather than doubling down. When reality shifted, you adapted. That\'s rare. Most people pick a side and fight for it. You stayed curious.',
+    code: 'adaptive'
+  };
+  if (r >= 55 && c >= 55) return {
+    icon: '🔒', title: 'Framework-Locked Decision Maker',
+    judgment: 'You committed to a model and rode it hard. The signals piled up suggesting the picture was more complex, but your framework stayed firm. Sometimes that\'s conviction. Sometimes that\'s a blind spot. Knowing the difference is the whole game.',
+    code: 'rigid'
+  };
+  if (c >= 60 && s <= 40) return {
+    icon: '⚡', title: 'Confidence-Driven Executor',
+    judgment: 'You trusted the numbers. When a model showed 93% confidence, that carried weight—even as the assumptions underneath it cracked. Speed and decisiveness are assets, but only when the foundation holds.',
+    code: 'rigid'
+  };
+  return {
+    icon: '⚖️', title: 'Balanced but Exposed',
+    judgment: 'You navigated competing frameworks without fully committing or fully adapting. Parts of your process were flexible; parts were anchored. That balance can be a strength—or a sign that the pressure hadn\'t fully arrived yet.',
+    code: 'adaptive'
+  };
+}
+
+// =========================================================================
+//  RENDERING
+// =========================================================================
+
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function updateMeters() {
+  state.sensitivity = Math.max(0, Math.min(100, state.sensitivity));
+  state.rigidity = Math.max(0, Math.min(100, state.rigidity));
+  state.confidence = Math.max(0, Math.min(100, state.confidence));
+
+  document.getElementById('meterSensitivity').style.width = state.sensitivity + '%';
+  document.getElementById('valSensitivity').textContent = Math.round(state.sensitivity);
+  document.getElementById('meterRigidity').style.width = state.rigidity + '%';
+  document.getElementById('valRigidity').textContent = Math.round(state.rigidity);
+  document.getElementById('meterConfidence').style.width = state.confidence + '%';
+  document.getElementById('valConfidence').textContent = Math.round(state.confidence);
+}
+
+function renderPhaseDots() {
+  const dots = document.getElementById('phaseDots');
+  dots.innerHTML = '';
+  for (let i = 1; i <= 5; i++) {
+    const dot = document.createElement('div');
+    dot.className = 'phase-dot' + (i < state.phase ? ' completed' : '') + (i === state.phase ? ' current' : '');
+    dots.appendChild(dot);
+  }
+}
+
+function renderModels() {
+  const level = LEVELS[state.level];
+  const grid = document.getElementById('modelsGrid');
+  grid.innerHTML = '';
+  [level.modelA, level.modelB].forEach((m, i) => {
+    const cls = i === 0 ? 'model-a' : 'model-b';
+    const html = `
+      <div class="model-card ${cls}">
+        <div class="model-name ${m.color}">${m.name}</div>
+        <div class="model-subtitle">${m.subtitle}</div>
+        <div class="model-stats">
+          ${m.stats.map(s => `<div class="model-stat"><span class="label">${s.label}</span><span class="val">${s.val}</span></div>`).join('')}
+        </div>
+        <div class="model-blindspot">⚠️ Blind Spot: ${m.blindspot}</div>
+      </div>`;
+    grid.innerHTML += html;
+  });
+}
+
+function renderSignals() {
+  const level = LEVELS[state.level];
+  const phase = level.phases[state.phase - 1];
+  const section = document.getElementById('signalsSection');
+
+  if (!phase.signals || phase.signals.length === 0) {
+    section.innerHTML = '';
+    return;
+  }
+
+  let html = '<div class="section-title">📡 INCOMING SIGNALS</div>';
+  phase.signals.forEach(sig => {
+    const classified = state.phaseClassified[sig.id];
+    html += `<div class="signal-card" id="sig-${sig.id}">
+      <div class="signal-text">${sig.text}</div>
+      <div class="signal-classify">
+        ${sig.types.map(t => {
+          let cls = 'classify-btn';
+          if (classified) {
+            if (t === classified && t === sig.correctType) cls += ' correct';
+            else if (t === classified && t !== sig.correctType) cls += ' wrong';
+            else if (t === sig.correctType) cls += ' correct';
+          } else if (state.classifications[sig.id] === t) {
+            cls += ' selected';
+          }
+          const disabled = classified ? 'disabled' : '';
+          return `<button class="${cls}" onclick="classifySignal('${sig.id}','${t}','${sig.correctType}')" ${disabled}>${SIGNAL_LABELS[t]}</button>`;
+        }).join('')}
+      </div>
+    </div>`;
+  });
+  section.innerHTML = html;
+}
+
+function renderDecisions() {
+  const level = LEVELS[state.level];
+  const phase = level.phases[state.phase - 1];
+  const section = document.getElementById('decisionSection');
+  const grid = document.getElementById('decisionGrid');
+
+  if (!phase.hasDecision) {
+    section.classList.add('hidden');
+    return;
+  }
+
+  section.classList.remove('hidden');
+  grid.innerHTML = '';
+  level.decisions.forEach(d => {
+    const selected = state.selectedDecision === d.key ? ' selected' : '';
+    grid.innerHTML += `<button class="decision-btn${selected}" onclick="selectDecision('${d.key}')">
+      <h4>${d.label}</h4>
+      <p>${d.desc}</p>
+    </button>`;
+  });
+}
+
+function renderPhase() {
+  const level = LEVELS[state.level];
+  const phase = level.phases[state.phase - 1];
+
+  document.getElementById('phaseBadge').textContent = `PHASE ${state.phase} / 5`;
+  document.getElementById('sceneTitle').textContent = phase.title;
+  document.getElementById('sceneText').innerHTML = phase.text;
+
+  state.selectedDecision = null;
+  state.phaseClassified = {};
+  state.classifications = {};
+
+  renderPhaseDots();
+  renderModels();
+  renderSignals();
+  renderDecisions();
+  updateSubmitBtn();
+  updateMeters();
+
+  // Show timer on phases 3+
+  const timerBar = document.getElementById('timerBar');
+  if (state.phase >= 3) {
+    timerBar.classList.remove('hidden');
+    animateTimer();
+  } else {
+    timerBar.classList.add('hidden');
+  }
+
+  // Auto-trigger shock on phase 4
+  if (state.phase === 4 && phase.shock && !state.shockTriggered) {
+    state.shockTriggered = true;
+    setTimeout(() => {
+      showShock(phase.shock);
+    }, 800);
+  }
+}
+
+function animateTimer() {
+  const fill = document.getElementById('timerFill');
+  fill.style.transition = 'none';
+  fill.style.width = '100%';
+  setTimeout(() => {
+    const duration = state.phase === 5 ? 45 : 60;
+    fill.style.transition = `width ${duration}s linear`;
+    fill.style.width = '0%';
+  }, 100);
+}
+
+// =========================================================================
+//  INTERACTIONS
+// =========================================================================
+
+function classifySignal(sigId, chosenType, correctType) {
+  if (state.phaseClassified[sigId]) return;
+
+  state.classifications[sigId] = chosenType;
+  state.phaseClassified[sigId] = chosenType;
+
+  // Apply base effect
+  const fx = SIGNAL_EFFECTS[chosenType];
+  state.sensitivity += fx.sensitivity;
+  state.rigidity += fx.rigidity;
+  state.confidence += fx.confidence;
+
+  // Correct/wrong bonus
+  if (chosenType === correctType) {
+    state.sensitivity += CORRECT_BONUS.sensitivity;
+    state.rigidity += CORRECT_BONUS.rigidity;
+    state.confidence += CORRECT_BONUS.confidence;
+    state.streak++;
+    showToast('✅ Correct classification! +Awareness');
+  } else {
+    state.sensitivity += WRONG_PENALTY.sensitivity;
+    state.rigidity += WRONG_PENALTY.rigidity;
+    state.confidence += WRONG_PENALTY.confidence;
+    state.streak = 0;
+    showToast('❌ Not quite — the real type is highlighted');
+  }
+
+  // Streak badge
+  const badge = document.getElementById('streakBadge');
+  if (state.streak >= 2) {
+    badge.classList.remove('hidden');
+    badge.textContent = '🔥 ' + state.streak + ' streak';
+  } else {
+    badge.classList.add('hidden');
+  }
+
+  updateMeters();
+  renderSignals();
+  updateSubmitBtn();
+}
+
+function selectDecision(key) {
+  state.selectedDecision = key;
+  renderDecisions();
+  updateSubmitBtn();
+}
+
+function updateSubmitBtn() {
+  const level = LEVELS[state.level];
+  const phase = level.phases[state.phase - 1];
+  const btn = document.getElementById('submitBtn');
+
+  // Need all signals classified
+  const allClassified = phase.signals.every(s => state.phaseClassified[s.id]);
+
+  // Need decision if phase has one
+  const decisionOk = !phase.hasDecision || state.selectedDecision;
+
+  btn.disabled = !(allClassified && decisionOk);
+
+  if (state.phase === 5) {
+    btn.textContent = 'FINAL CALL';
+  } else {
+    btn.textContent = 'LOCK IN';
+  }
+}
+
+function submitPhase() {
+  const level = LEVELS[state.level];
+  const phase = level.phases[state.phase - 1];
+
+  // Apply decision effects
+  if (state.selectedDecision) {
+    const fx = DECISION_EFFECTS[state.selectedDecision];
+    state.sensitivity += fx.sensitivity;
+    state.rigidity += fx.rigidity;
+    state.confidence += fx.confidence;
+    state.decisions.push(state.selectedDecision);
+  }
+
+  updateMeters();
+
+  if (state.phase >= 5) {
+    finalize();
+    return;
+  }
+
+  state.phase++;
+  renderPhase();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function showShock(shock) {
+  document.getElementById('shockIcon').textContent = shock.icon;
+  document.getElementById('shockTitle').textContent = shock.title;
+  document.getElementById('shockText').textContent = shock.text;
+  document.getElementById('shockOverlay').classList.add('active');
+}
+
+function dismissShock() {
+  document.getElementById('shockOverlay').classList.remove('active');
+
+  // Apply shock effects
+  state.sensitivity += 8;
+  state.rigidity += 5;
+  state.confidence += 6;
+  updateMeters();
+
+  // Update scene text for phase 4 after shock
+  const level = LEVELS[state.level];
+  if (state.level === 1) {
+    document.getElementById('sceneText').innerHTML = 'The Holmgren injury changes everything. Your analytics model now says the trade is <strong>even more critical</strong>—without Chet, OKC drops to a second-round exit. Your scouts counter: "Mortgaging the future when you just lost your center is <em>panic trading</em>." The Hawks are still waiting. What\'s your move?';
+  } else {
+    document.getElementById('sceneText').innerHTML = 'The Giants\' offer is real. <strong>An extra first-round pick</strong> is massive value. But letting a franchise QB go to a division rival could haunt you for 15 years. Your analytics model is screaming—"TAKE BECK!" Your film room is calm: "Graham plus picks is the smarter build." <strong>The clock shows 2 minutes.</strong>';
+  }
+}
+
+function finalize() {
+  const posture = getPosture(state.sensitivity, state.rigidity, state.confidence);
+  const claimCode = CLAIM_CODES[state.level][posture.code];
+
+  state.levelComplete[state.level] = true;
+
+  document.getElementById('postureIcon').textContent = posture.icon;
+  document.getElementById('postureTitle').textContent = posture.title;
+  document.getElementById('postureJudgment').textContent = posture.judgment;
+  document.getElementById('claimCode').textContent = claimCode;
+
+  const fm = document.getElementById('finalMeters');
+  fm.innerHTML = `
+    <div class="final-meter">
+      <div class="fm-label">🎯 AWARENESS</div>
+      <div class="fm-value" style="color:var(--accent-blue)">${Math.round(state.sensitivity)}</div>
+    </div>
+    <div class="final-meter">
+      <div class="fm-label">🔒 RIGIDITY</div>
+      <div class="fm-value" style="color:var(--accent-orange)">${Math.round(state.rigidity)}</div>
+    </div>
+    <div class="final-meter">
+      <div class="fm-label">⚡ CONF. TRAP</div>
+      <div class="fm-value" style="color:var(--accent-purple)">${Math.round(state.confidence)}</div>
+    </div>`;
+
+  showScreen('resultsScreen');
+}
+
+// =========================================================================
+//  NAVIGATION
+// =========================================================================
+
+function startLevel(lvl) {
+  if (document.getElementById('level2Card').classList.contains('locked') && lvl === 2) return;
+
+  state = {
+    level: lvl,
+    phase: 1,
+    sensitivity: 15,
+    rigidity: 10,
+    confidence: 10,
+    classifications: {},
+    decisions: [],
+    streak: 0,
+    shockTriggered: false,
+    selectedDecision: null,
+    phaseClassified: {},
+    levelComplete: state.levelComplete
+  };
+
+  const level = LEVELS[lvl];
+  document.getElementById('gameTitle').textContent = level.title;
+
+  showScreen('gameScreen');
+  renderPhase();
+}
+
+function backToTitle() {
+  showScreen('titleScreen');
+  // Unlock level 2 if level 1 done
+  if (state.levelComplete[1]) {
+    document.getElementById('level2Card').classList.remove('locked');
+  }
+}
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+// init
+document.addEventListener('DOMContentLoaded', () => {
+  // Level 2 starts unlocked (both playable from start)
+  document.getElementById('level2Card').classList.remove('locked');
+});
+
+</script>
+</body>
+</html>
